@@ -2,7 +2,7 @@
 
 稼働環境、設定、デプロイ、運用をまとめます。アプリの内部設計は [architecture.md](architecture.md) を参照してください。
 
-状態: 設計段階（2026-12-19 時点）。Cloudflare 上のリソースはまだ作成していません。
+状態: 設計段階（2026-12-20 時点）。Cloudflare 上のリソースはまだ作成していません。
 
 ## 構成図
 
@@ -10,25 +10,24 @@
 flowchart TB
   U[利用者のブラウザ<br>スマホ / PC]
   subgraph CF[Cloudflare]
-    A[Access<br>ログインと許可]
     subgraph WK[Worker: gacha-log]
       S[静的ファイル<br>CSS / JS]
-      K[SvelteKit]
+      K[SvelteKit + Better Auth]
     end
     D[(D1: gacha-log)]
   end
   P[開発 PC] -->|cf deploy| WK
   P -->|マイグレーション| D
+  D -->|バックアップ| P
   P -->|git push| G[GitHub<br>oYuYo/gacha-log]
-  U -->|HTTPS| A --> WK
+  U -->|HTTPS| WK
   K --> D
 ```
 
 | 要素 | 役割 |
 |---|---|
-| Cloudflare Access | ログイン画面の表示と、許可した人だけを通す制御 |
-| Cloudflare Workers | SvelteKit アプリの実行と静的ファイルの配信。URL は `*.workers.dev` |
-| Cloudflare D1 | 記録の保存 |
+| Cloudflare Workers | SvelteKit アプリの実行（ログインを含む）と静的ファイルの配信。URL は `*.workers.dev` |
+| Cloudflare D1 | 記録とログイン情報の保存 |
 | GitHub | ソースコードの管理 |
 
 ## 環境
@@ -37,7 +36,7 @@ flowchart TB
 |---|---|---|
 | アプリ | `npm run dev` | Cloudflare Workers |
 | データベース | `.cloudflare/state` に作られるローカル D1 | Cloudflare D1 |
-| ログイン | なし。環境変数で指定した利用者として扱う | Cloudflare Access |
+| ログイン | Passkey（`localhost` 用に登録） | Passkey（本番の URL 用に登録） |
 | Cloudflare アカウント | 不要 | 必要 |
 
 利用者が少ないため、ステージング環境は設けません。ローカルの操作が本番のデータに影響しないよう、リモートの D1 には接続しない設定にします。
@@ -47,36 +46,41 @@ flowchart TB
 | 名前 | 内容 | ローカル | 本番 |
 |---|---|---|---|
 | `DB` | D1 への接続 | `cloudflare.config.ts` | `cloudflare.config.ts` |
-| `ACCESS_TEAM_DOMAIN` | Access のチームドメイン | 不要 | Worker の環境変数 |
-| `ACCESS_AUD` | Access アプリの識別子（AUD タグ） | 不要 | Worker の環境変数 |
-| `DEV_USER_EMAIL` | 開発時に使う利用者 | `.env` | **設定しない** |
+| `BETTER_AUTH_URL` | サイトの URL。Passkey もこの URL に結び付く | `.env` | Worker の環境変数 |
+| `BETTER_AUTH_SECRET` | Cookie の署名などに使う秘密の値 | `.env` | Worker のシークレット |
+| `SETUP_CODE` | 登録コード | `.env` | Worker のシークレット。**登録するときだけ設定** |
+| `SETUP_EMAIL` | 登録する利用者のメールアドレス | `.env` | Worker のシークレット。**登録するときだけ設定** |
 
-`.env` は Git に含めません。パスワードや API キーをアプリに持たせる必要はありません。
+- `.env` は Git に含めません。
+- `BETTER_AUTH_SECRET` と `SETUP_CODE` は `openssl rand -base64 32` で作り、ローカルと本番で別の値にします。
 
-## Access の設定
+## Passkey の運用
 
-| 項目 | 値 |
-|---|---|
-| 保護の範囲 | Worker 全体（All traffic）。プレビュー URL も含む |
-| 許可の条件 | メールアドレスを 1 件ずつ指定 |
-| ログイン方法（1 人） | Cloudflare アカウント。公開後に Passkey を追加 |
-| ログイン方法（2〜5 人） | メールの確認コードまたは Google。公開後に Passkey を追加 |
-| ログインの有効期間 | 初期値は 24 時間。最長 1 か月 |
+- **2 つ以上登録します。** スマホと PC など、別々の場所に保存してください。1 つを失っても、もう 1 つでログインできます。
+- **サイトの URL を変えると使えなくなります。** Passkey は登録時の URL（ホスト名）に結び付くため、独自ドメインへ移すときは全員の再登録が必要です。同じ理由で、プレビュー URL ではログインできません。
 
-- 締め出しを防ぐため、ログイン方法は常に 2 つ以上残します。
-- 他の利用者を Cloudflare アカウントのメンバーに招待しないでください。管理画面にも入れるようになります。
+### 利用者を追加するとき、すべての Passkey を失ったとき
+
+1. `SETUP_EMAIL` に対象の人のメールアドレス、`SETUP_CODE` に新しい登録コードを設定する
+2. 対象の人が `/setup` を開き、登録コードを入力して Passkey を登録する
+3. `SETUP_CODE` と `SETUP_EMAIL` を削除する
+4. Passkey を失った場合は、ログインして `/settings/passkeys` から古い Passkey を削除する
+
+登録済みのメールアドレスを指定すれば、以前の記録をそのまま引き継げます。
 
 ## 初回の公開手順
 
-Access より先にアプリを公開しても、JWT を検証できないリクエストには 403 を返すため、記録は見えません。
+`SETUP_CODE` を設定するまでは誰も登録できないため、先にアプリを公開しても記録は見えません。
 
-1. Cloudflare の管理画面で Zero Trust の無料プランを有効にする（支払い方法の登録が必要。請求は発生しない）
-2. 本番の D1 を作成し、ID を `cloudflare.config.ts` に設定する
-3. 本番の D1 にマイグレーションを適用する
-4. デプロイし、**403 が返ることを確認する**
-5. Worker の Access タブで All traffic を保護し、許可するメールアドレスを設定する
-6. チームドメインと AUD タグを Worker に設定し、もう一度デプロイする
-7. ログインして記録を 1 件登録し、許可していないメールアドレスでは入れないことを確認する
+1. 本番の D1 を作成し、ID を `cloudflare.config.ts` に設定する
+2. 本番の D1 にマイグレーションを適用する
+3. `BETTER_AUTH_URL` と `BETTER_AUTH_SECRET` を設定してデプロイする
+4. **`/` を開くと `/login` に移動し、`/setup` で登録できないことを確認する**
+5. `SETUP_CODE` と `SETUP_EMAIL` を設定し、`/setup` で最初の Passkey を登録する
+6. `SETUP_CODE` と `SETUP_EMAIL` を削除し、`/setup` で登録できなくなったことを確認する
+7. `/settings/passkeys` で 2 つ目の Passkey を登録する
+8. 一度ログアウトしてログインし直し、記録を 1 件登録する
+9. Cloudflare の管理画面で、ログイン時の CPU 時間を確認する
 
 ## 2 回目以降の更新手順
 
@@ -93,27 +97,34 @@ npx cf deploy
 
 ## 利用者のメールアドレスが変わったとき
 
-1. Access の許可リストを、古いメールアドレスから新しいものに差し替える
-2. **新しいメールアドレスでログインする前に**、本番の D1 で `users.email` を新しいメールアドレスに書き換える
-3. ログインして、以前の記録が表示されることを確認する
-
-先にログインすると、記録が空の利用者が新しく登録されます。その場合は、空の利用者を `users` から削除してから手順 2 を行います。
+本番の D1 で `users.email` を書き換えます。ログインには使わないため、Passkey と記録はそのまま使えます。
 
 ## バックアップと復旧
 
 - **D1 の Time Travel**: 無料プランでは過去 7 日以内の任意の時点（分単位）に戻せます。常に有効で、設定は不要です。
 - **誤ったデプロイ**: 一つ前のコミットを再デプロイします。
-- **7 日より前には戻せません。** 長期の保管が必要なら、定期的な書き出しを別途用意します。
+- **7 日より前のデータ**: 次の管理用ツールで保存したファイルから復元します。
+
+### 管理用ツールでのバックアップ
+
+Go で作る管理用ツールの `backup` コマンドで、D1 の内容を PC に `.sql` ファイルとして保存します。サイトの公開後に作ります。
+
+1. Cloudflare の API に書き出しを依頼する
+2. 完了するまで状況を問い合わせる
+3. 発行された URL からファイルをダウンロードする
+
+- **API トークン**: D1 の編集権限が必要です（書き出しだけでも、読み取り権限では実行できません）。PC の環境変数で渡し、Git には含めません。
+- **保存先**: リポジトリの外にします。ファイルにはメールアドレスやログイン情報が含まれるため、他の人に渡さないでください。
+- **実行のタイミング**: 書き出し中はサイトから D1 を使えないため、使っていない時間に実行します。
 
 ## 費用と無料枠
 
-0 円での運用を前提にします。
+0 円での運用を前提にします。支払い方法の登録が必要なサービスは使いません。
 
 | サービス | 無料枠 | この用途での見込み |
 |---|---|---|
-| Workers | 1 日 10 万リクエスト、CPU 時間は 1 回 10 ミリ秒 | 十分。CPU 時間は公開後に実測する |
+| Workers | 1 日 10 万リクエスト、CPU 時間は 1 回 10 ミリ秒 | リクエスト数は十分。CPU 時間はログイン処理が上限に近いため、公開後に実測する |
 | D1 | 読み取り 1 日 500 万行、書き込み 1 日 10 万行、1 データベース 500MB、1 リクエスト 50 クエリ | 十分 |
-| Access | 50 ユーザー | 十分 |
 | 独自ドメイン | 無料枠なし | 使わない |
 
 無料枠は 2026-12-19 時点の公式情報です。
@@ -121,9 +132,11 @@ npx cf deploy
 ## 参考
 
 - [SvelteKit: Cloudflare アダプター](https://svelte.dev/docs/kit/adapter-cloudflare)
-- [Workers: Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
-- [Access: JWT の検証](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
+- [Better Auth: Passkey](https://www.better-auth.com/docs/plugins/passkey)
+- [Better Auth: SvelteKit](https://www.better-auth.com/docs/integrations/svelte-kit)
 - [D1: マイグレーション](https://developers.cloudflare.com/d1/reference/migrations/)
 - [D1: Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
+- [D1: インポートとエクスポート](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
 - [D1: 制限](https://developers.cloudflare.com/d1/platform/limits/)
 - [Workers: 料金](https://developers.cloudflare.com/workers/platform/pricing/)
+- [Workers: 制限](https://developers.cloudflare.com/workers/platform/limits/)
