@@ -68,9 +68,14 @@ class Browser {
 			response: passkey.authenticate(body.challenge, options)
 		});
 	}
+
+	async isLoggedIn() {
+		return (await this.request('/get-session')).body !== null;
+	}
 }
 
 const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').first<number>('n');
+const countPasskeys = () => db.prepare('SELECT COUNT(*) AS n FROM passkey').first<number>('n');
 
 describe('登録', () => {
 	it('正しい登録コードがあれば、Passkey を登録してログインできる', async () => {
@@ -134,6 +139,73 @@ describe('Passkey の削除', () => {
 		await browser.register(new TestPasskey(ORIGIN));
 		const allowed = await browser.request('/passkey/delete-passkey', { id: first.body.id });
 		expect(allowed.status).toBe(200);
+	});
+
+	it('ほかの利用者の Passkey は削除できず、その人もログアウトされない', async () => {
+		const owner = new Browser().enterCode();
+		const passkey = await owner.register(new TestPasskey(ORIGIN));
+		const other = new Browser({ code: CODE, email: 'other@example.com' }).enterCode();
+		await other.register(new TestPasskey(ORIGIN));
+		await other.register(new TestPasskey(ORIGIN));
+
+		const denied = await other.request('/passkey/delete-passkey', { id: passkey.body.id });
+		expect(denied.status).toBe(401);
+		expect(await countPasskeys()).toBe(3);
+		expect(await owner.isLoggedIn()).toBe(true);
+	});
+});
+
+describe('端末をなくしたとき', () => {
+	/** なくした端末と手元の端末で、同じ利用者としてログインした状態を作る */
+	async function setUp() {
+		const lost = new Browser().enterCode();
+		const lostPasskey = await lost.register(new TestPasskey(ORIGIN));
+		const mine = new Browser().enterCode();
+		await mine.register(new TestPasskey(ORIGIN));
+		const other = new Browser({ code: CODE, email: 'other@example.com' }).enterCode();
+		await other.register(new TestPasskey(ORIGIN));
+		expect(await lost.isLoggedIn()).toBe(true);
+		return { lost, lostPasskeyId: lostPasskey.body.id as string, mine, other };
+	}
+
+	it('Passkey を削除すると、ほかの端末だけがログアウトされる', async () => {
+		const { lost, lostPasskeyId, mine, other } = await setUp();
+		const deleted = await mine.request('/passkey/delete-passkey', { id: lostPasskeyId });
+		expect(deleted.status).toBe(200);
+		expect(await lost.isLoggedIn()).toBe(false);
+		expect(await mine.isLoggedIn()).toBe(true);
+		expect(await other.isLoggedIn()).toBe(true);
+	});
+
+	it('Passkey を残したまま、ほかの端末だけをログアウトできる', async () => {
+		const { lost, mine, other } = await setUp();
+		expect((await mine.request('/revoke-other-sessions', {})).status).toBe(200);
+		expect(await lost.isLoggedIn()).toBe(false);
+		expect(await mine.isLoggedIn()).toBe(true);
+		expect(await other.isLoggedIn()).toBe(true);
+		expect(await countPasskeys()).toBe(3);
+	});
+
+	it('ログインから 1 日以上たつと、ログインし直すまで Passkey を追加、削除できない', async () => {
+		const passkey = new TestPasskey(ORIGIN);
+		await new Browser().enterCode().register(passkey);
+		const browser = new Browser(CLOSED);
+		await browser.login(passkey);
+		const second = await browser.register(new TestPasskey(ORIGIN));
+		expect(second.status).toBe(200);
+
+		const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+		await db.prepare('UPDATE session SET createdAt = ?').bind(yesterday).run();
+		const stale = { status: 403, body: { code: 'SESSION_NOT_FRESH' } };
+		expect(await browser.register(new TestPasskey(ORIGIN))).toMatchObject(stale);
+		expect(await browser.request('/passkey/delete-passkey', { id: second.body.id })).toMatchObject(
+			stale
+		);
+		expect(await browser.isLoggedIn()).toBe(true);
+		expect(await countPasskeys()).toBe(2);
+
+		await browser.login(passkey);
+		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(200);
 	});
 });
 

@@ -203,6 +203,8 @@ sequenceDiagram
 
 - **本人確認を必須にする。** `userVerification` を `required` にする。標準の `preferred` では、本人確認なしの Passkey も通る場合がある。
 - **ログインの有効期間は 7 日。** 使っている間は自動で延長される（Better Auth の標準）。
+- **Passkey の追加と削除は、ログインから 1 日以内だけ許可する。** なくした端末に残ったログイン状態で、Passkey を変更されないようにする。
+- **Passkey を削除したら、ほかの端末をすべてログアウトさせる。** Passkey を削除しても、その端末のログイン状態は残るため。`/settings/passkeys` のボタンでもログアウトさせられる。
 
 ### 登録
 

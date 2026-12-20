@@ -9,17 +9,25 @@
 	let name = $state('');
 	let busy = $state(false);
 	let message = $state('');
+	let sessionMessage = $state('');
 
 	const dateFormat = new Intl.DateTimeFormat('ja-JP', {
 		dateStyle: 'medium',
 		timeZone: 'Asia/Tokyo'
 	});
 
-	async function run(task: () => Promise<{ error: unknown }>, failure: string) {
+	// Passkey クライアントの型には code がないが、実際には返る
+	type Result = { error: { message?: string; code?: string } | null };
+
+	async function run(task: () => Promise<Result>, failure: string) {
 		busy = true;
 		message = '';
+		sessionMessage = '';
 		const { error } = await task();
-		if (error) message = failure;
+		if (error?.code === 'SESSION_NOT_FRESH') {
+			message =
+				'ログインから1日以上たっているため、変更できません。ログアウトして、ログインし直してください。';
+		} else if (error) message = failure;
 		else await refreshAll();
 		busy = false;
 		return !error;
@@ -35,13 +43,24 @@
 	}
 
 	async function remove(passkey: { id: string; name: string }) {
-		if (!confirm(`「${passkey.name}」を削除します。このPasskeyではログインできなくなります。`)) {
-			return;
-		}
+		const warning = `「${passkey.name}」を削除します。このPasskeyではログインできなくなり、この端末以外はすべてログアウトされます。`;
+		if (!confirm(warning)) return;
 		await run(
 			() => authClient.passkey.deletePasskey({ id: passkey.id }),
 			'Passkeyを削除できませんでした。もう一度お試しください。'
 		);
+	}
+
+	async function logoutOthers() {
+		if (!confirm('この端末以外を、すべてログアウトします。')) return;
+		busy = true;
+		message = '';
+		sessionMessage = '';
+		const { error } = await authClient.revokeOtherSessions();
+		sessionMessage = error
+			? 'ほかの端末をログアウトできませんでした。もう一度お試しください。'
+			: 'ほかの端末をログアウトしました。';
+		busy = false;
 	}
 
 	async function logout() {
@@ -98,9 +117,17 @@
 		{#if message}<p class="error" role="alert">{message}</p>{/if}
 	</form>
 
-	<div class="logout">
-		<button class="button plain" type="button" onclick={logout}>ログアウト</button>
-	</div>
+	<section class="logout" aria-labelledby="logout">
+		<h2 id="logout">ログアウト</h2>
+		<p class="note">Passkeyを残したまま、ほかの端末だけをログアウトすることもできます。</p>
+		<div class="actions">
+			<button class="button plain" type="button" onclick={logout}>ログアウト</button>
+			<button class="button plain" type="button" disabled={busy} onclick={logoutOthers}>
+				ほかの端末をログアウト
+			</button>
+		</div>
+		<p class="note" role="status">{sessionMessage}</p>
+	</section>
 </main>
 
 <style>
@@ -138,5 +165,16 @@
 		margin-top: 32px;
 		padding-top: 20px;
 		border-top: 1px solid var(--line);
+	}
+
+	h2 {
+		font-size: 16px;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+		margin: 12px 0;
 	}
 </style>

@@ -1,7 +1,7 @@
 /** ログイン方法を知っているのは、このファイルとログイン関連の画面だけにする。 */
 import { passkey } from '@better-auth/passkey';
 import { betterAuth } from 'better-auth';
-import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api';
 import { isValidSetupCode, SETUP_COOKIE, type SetupConfig } from './setup-code.js';
 
 export interface AuthConfig {
@@ -10,6 +10,12 @@ export interface AuthConfig {
 	secret: string;
 	setup: SetupConfig;
 }
+
+/**
+ * ログインした直後だけ許可する操作。なくした端末に残ったログイン状態で、Passkey を変更されないようにする。
+ * 登録は、requireSession: false にすると Better Auth 標準の確認が働かないため、ここで確認する。
+ */
+const FRESH_LOGIN_PATHS = ['/passkey/generate-register-options', '/passkey/delete-passkey'];
 
 export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
 	const { hostname, origin } = new URL(baseURL);
@@ -27,9 +33,17 @@ export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
 		},
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
-				if (ctx.path !== '/passkey/delete-passkey') return;
+				if (!FRESH_LOGIN_PATHS.includes(ctx.path)) return;
 				const session = await getSessionFromCtx(ctx);
 				if (!session) return;
+				const age = Date.now() - new Date(session.session.createdAt).getTime();
+				if (age >= ctx.context.sessionConfig.freshAge * 1000) {
+					throw new APIError('FORBIDDEN', {
+						code: 'SESSION_NOT_FRESH',
+						message: 'ログインし直してください'
+					});
+				}
+				if (ctx.path !== '/passkey/delete-passkey') return;
 				const count = await ctx.context.adapter.count({
 					model: 'passkey',
 					where: [{ field: 'userId', value: session.user.id }]
@@ -40,6 +54,19 @@ export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
 						message: '最後のPasskeyは削除できません'
 					});
 				}
+			}),
+			// Passkey を削除しても、その端末のログイン状態は残る。ほかの端末をすべてログアウトさせる
+			after: createAuthMiddleware(async (ctx) => {
+				if (ctx.path !== '/passkey/delete-passkey' || isAPIError(ctx.context.returned)) return;
+				const session = await getSessionFromCtx(ctx);
+				if (!session) return;
+				await ctx.context.adapter.deleteMany({
+					model: 'session',
+					where: [
+						{ field: 'userId', value: session.user.id },
+						{ field: 'token', operator: 'ne', value: session.session.token }
+					]
+				});
 			})
 		},
 		plugins: [
