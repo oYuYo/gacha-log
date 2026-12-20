@@ -1,6 +1,6 @@
 # 使用技術
 
-採用する技術と理由をまとめます。版は 2026-12-20 時点で確認したものです（TypeScript だけは 6 系を選択）。実際に使う版は実装時の `package.json` と `package-lock.json` を正とします。
+採用する技術と理由をまとめます。版は 2026-12-20 時点で確認したものです（TypeScript だけは 6 系を選択）。実際に使う版は実装時の `package.json` と `pnpm-lock.yaml` を正とします。
 
 ## アプリ
 
@@ -17,7 +17,7 @@
 
 **TypeScript 7 系への移行**: `svelte-check` の 7 系対応から「実験的」の表記が外れたら移行します。移行時は `@sveltejs/ts-content-mapper` の追加と、`+page.server.ts` などの `load` や `actions` への型の明記が必要です。移行を楽にするため、型は最初から明記します。
 
-見た目は Svelte のコンポーネント内の CSS で書き、CSS フレームワークは使いません。フォントは IBM Plex Sans JP です。
+見た目は Svelte のコンポーネント内の CSS で書き、CSS フレームワークは使いません。フォントは IBM Plex Sans JP で、Google Fonts から読み込みます。
 
 ## Cloudflare
 
@@ -43,8 +43,9 @@ Workers の旧来の CLI である Wrangler と `wrangler.jsonc` は使わず、
 | 技術 | 版 | 用途 |
 |---|---|---|
 | Node.js | 24（`cf` は 22.19 以上が必要） | 開発環境 |
-| npm | 11 | パッケージ管理 |
+| pnpm | 11 | パッケージ管理。設定は `pnpm-workspace.yaml` に書く |
 | Vitest | 5.1 | 自動テスト |
+| Miniflare | 5 | テスト用のローカル D1。本番と同じテーブル定義でテストする |
 | svelte-check | 4 系 | 型の検査 |
 | Prettier | 3.10 | コードの整形 |
 | Svelte MCP / Cloudflare MCP | - | AI による開発時の公式ドキュメント参照とコード検査 |

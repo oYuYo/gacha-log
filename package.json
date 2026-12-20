@@ -16,13 +16,15 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check .",
 		"format": "prettier --write .",
-		"test:unit": "vitest",
-		"test": "npm run test:unit -- --run"
+		"test": "vitest --run",
+		"db:local": "cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-cloudflare": "^10.0.0",
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
+		"cf": "^1.2.0",
+		"miniflare": "^5.20261216.0",
 		"prettier": "^3.10.1",
 		"prettier-plugin-svelte": "^4.1.1",
 		"svelte": "^5.57.3",
@@ -30,5 +32,11 @@
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8",
 		"vitest": "^5.1.0"
-	}
+	},
+	"dependencies": {
+		"@better-auth/passkey": "^1.7.31",
+		"better-auth": "^1.7.31",
+		"valibot": "^1.6.0"
+	},
+	"packageManager": "pnpm@11.21.0"
 }

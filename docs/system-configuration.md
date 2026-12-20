@@ -2,7 +2,7 @@
 
 稼働環境、設定、デプロイ、運用をまとめます。アプリの内部設計は [architecture.md](architecture.md) を参照してください。
 
-状態: 設計段階（2026-12-20 時点）。Cloudflare 上のリソースはまだ作成していません。
+状態: ローカルで実装済み（2026-12-20 時点）。Cloudflare 上のリソースはまだ作成していません。
 
 ## 構成図
 
@@ -34,7 +34,7 @@ flowchart TB
 
 | | ローカル | 本番 |
 |---|---|---|
-| アプリ | `npm run dev` | Cloudflare Workers |
+| アプリ | `pnpm dev` | Cloudflare Workers |
 | データベース | `.cloudflare/state` に作られるローカル D1 | Cloudflare D1 |
 | ログイン | Passkey（`localhost` 用に登録） | Passkey（本番の URL 用に登録） |
 | Cloudflare アカウント | 不要 | 必要 |
@@ -46,12 +46,13 @@ flowchart TB
 | 名前 | 内容 | ローカル | 本番 |
 |---|---|---|---|
 | `DB` | D1 への接続 | `cloudflare.config.ts` | `cloudflare.config.ts` |
-| `BETTER_AUTH_URL` | サイトの URL。Passkey もこの URL に結び付く | `.env` | Worker の環境変数 |
+| `BETTER_AUTH_URL` | サイトの URL。Passkey もこの URL に結び付く | `.env` | Worker のシークレット |
 | `BETTER_AUTH_SECRET` | Cookie の署名などに使う秘密の値 | `.env` | Worker のシークレット |
 | `SETUP_CODE` | 登録コード | `.env` | Worker のシークレット。**登録するときだけ設定** |
 | `SETUP_EMAIL` | 登録する利用者のメールアドレス | `.env` | Worker のシークレット。**登録するときだけ設定** |
 
-- `.env` は Git に含めません。
+- `.env` と `.secrets.json`（本番用の値を書くファイル）は Git に含めません。
+- `SETUP_CODE` と `SETUP_EMAIL` は `cloudflare.config.ts` に宣言しません。宣言すると必須になり、登録後に削除できなくなります。そのため、`pnpm preview` では `/setup` を使えません（`pnpm dev` では使えます）。
 - `BETTER_AUTH_SECRET` と `SETUP_CODE` は `openssl rand -base64 32` で作り、ローカルと本番で別の値にします。
 
 ## Passkey の運用
@@ -59,14 +60,7 @@ flowchart TB
 - **2 つ以上登録します。** スマホと PC など、別々の場所に保存してください。1 つを失っても、もう 1 つでログインできます。
 - **サイトの URL を変えると使えなくなります。** Passkey は登録時の URL（ホスト名）に結び付くため、独自ドメインへ移すときは全員の再登録が必要です。同じ理由で、プレビュー URL ではログインできません。
 
-### 利用者を追加するとき、すべての Passkey を失ったとき
-
-1. `SETUP_EMAIL` に対象の人のメールアドレス、`SETUP_CODE` に新しい登録コードを設定する
-2. 対象の人が `/setup` を開き、登録コードを入力して Passkey を登録する
-3. `SETUP_CODE` と `SETUP_EMAIL` を削除する
-4. Passkey を失った場合は、ログインして `/settings/passkeys` から古い Passkey を削除する
-
-登録済みのメールアドレスを指定すれば、以前の記録をそのまま引き継げます。
+登録、端末の追加、復旧の手順は [README](../README.md#passkey-の登録と復旧) を参照してください。
 
 ## 初回の公開手順
 
@@ -74,9 +68,9 @@ flowchart TB
 
 1. 本番の D1 を作成し、ID を `cloudflare.config.ts` に設定する
 2. 本番の D1 にマイグレーションを適用する
-3. `BETTER_AUTH_URL` と `BETTER_AUTH_SECRET` を設定してデプロイする
+3. `BETTER_AUTH_URL` と `BETTER_AUTH_SECRET` を `.secrets.json` に書き、`pnpm exec cf deploy --secrets-file .secrets.json` でデプロイする
 4. **`/` を開くと `/login` に移動し、`/setup` で登録できないことを確認する**
-5. `SETUP_CODE` と `SETUP_EMAIL` を設定し、`/setup` で最初の Passkey を登録する
+5. 管理画面の Settings → Variables and Secrets で `SETUP_CODE` と `SETUP_EMAIL` をシークレットとして追加し、`/setup` で最初の Passkey を登録する
 6. `SETUP_CODE` と `SETUP_EMAIL` を削除し、`/setup` で登録できなくなったことを確認する
 7. `/settings/passkeys` で 2 つ目の Passkey を登録する
 8. 一度ログアウトしてログインし直し、記録を 1 件登録する
@@ -85,10 +79,10 @@ flowchart TB
 ## 2 回目以降の更新手順
 
 ```sh
-npm test
-npm run check
-npx cf d1 migrations apply <DATABASE_ID>   # テーブルを変更したときだけ
-npx cf deploy
+pnpm test
+pnpm check
+pnpm exec cf d1 migrations apply <DATABASE_ID>   # テーブルを変更したときだけ
+pnpm exec cf deploy
 ```
 
 `cf d1 migrations apply` は、**`--local` を付けないと本番に適用されます**。先に `--local` を付けて手元で確認してください。

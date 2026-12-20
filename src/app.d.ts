@@ -1,12 +1,9 @@
-// See https://svelte.dev/docs/kit/types#app.d.ts
-// for information about these interfaces
 declare global {
 	namespace App {
-		// interface Error {}
-		// interface Locals {}
-		// interface PageData {}
-		// interface PageState {}
-		// interface Platform {}
+		interface Locals {
+			/** ログイン中の利用者。/login と /setup 以外では必ず入っている */
+			user: { id: string; email: string } | null;
+		}
 	}
 }
 

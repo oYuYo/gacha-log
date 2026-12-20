@@ -22,3 +22,6 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# 本番用の秘密の値（cf deploy --secrets-file で使う）
+.secrets.json
