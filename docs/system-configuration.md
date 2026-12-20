@@ -14,7 +14,7 @@ flowchart TB
       S[静的ファイル<br>CSS / JS]
       K[SvelteKit + Better Auth]
     end
-    D[(D1: gacha-log)]
+    D[(D1: gacha-log-d1)]
   end
   P[開発 PC] -->|cf deploy| WK
   P -->|マイグレーション| D
@@ -41,6 +41,8 @@ flowchart TB
 
 利用者が少ないため、ステージング環境は設けません。ローカルの操作が本番のデータに影響しないよう、リモートの D1 には接続しない設定にします。
 
+D1 の ID は `cloudflare.config.ts` で使い分けます。`pnpm dev` ではローカル専用の仮の ID、本番用のビルドとデプロイでは本番の ID を使います。ID は秘密の値ではないため、Git に含めます。
+
 ## 設定値
 
 | 名前 | 内容 | ローカル | 本番 |
@@ -66,7 +68,7 @@ flowchart TB
 
 `SETUP_CODE` を設定するまでは誰も登録できないため、先にアプリを公開しても記録は見えません。
 
-1. 本番の D1 を作成し、ID を `cloudflare.config.ts` に設定する
+1. 本番の D1 を作成し、名前と ID を `cloudflare.config.ts` の `PRODUCTION_DB` に設定する
 2. 本番の D1 にマイグレーションを適用する
 3. `BETTER_AUTH_URL` と `BETTER_AUTH_SECRET` を `.secrets.json` に書き、`pnpm exec cf deploy --secrets-file .secrets.json` でデプロイする
 4. **`/` を開くと `/login` に移動し、`/setup` で登録できないことを確認する**
