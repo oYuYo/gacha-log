@@ -7,3 +7,8 @@ bun.lockb
 
 # Miscellaneous
 /static/
+
+# 手で整えた表とテーブル定義を保つ
+/docs/
+/README.md
+/.cloudflare/

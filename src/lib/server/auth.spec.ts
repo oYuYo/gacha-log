@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createAuth } from './auth.js';
+import { isValidSetupCode, SETUP_COOKIE } from './setup-code.js';
+import { TestPasskey } from './testing/authenticator.js';
+import { createTestDb } from './testing/d1.js';
+
+const ORIGIN = 'https://gacha-log.example.workers.dev';
+const CODE = 'a-long-enough-setup-code';
+const OPEN = { code: CODE, email: 'Owner@example.com' };
+const CLOSED = { code: '', email: '' };
+
+let db: D1Database;
+let dispose: () => Promise<void>;
+
+beforeEach(async () => ({ db, dispose } = await createTestDb()));
+afterEach(() => dispose());
+
+/** Cookie を覚えておくブラウザの代わり */
+class Browser {
+	cookies = new Map<string, string>();
+
+	constructor(private setup = OPEN) {}
+
+	async request(path: string, body?: unknown) {
+		const auth = createAuth({
+			db,
+			baseURL: ORIGIN,
+			secret: 'test-secret-'.repeat(4),
+			setup: this.setup
+		});
+		const response = await auth.handler(
+			new Request(`${ORIGIN}/api/auth${path}`, {
+				method: body ? 'POST' : 'GET',
+				headers: {
+					origin: ORIGIN,
+					'content-type': 'application/json',
+					cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+				},
+				body: body ? JSON.stringify(body) : undefined
+			})
+		);
+		for (const cookie of response.headers.getSetCookie()) {
+			const [name, ...value] = cookie.split(';')[0].split('=');
+			this.cookies.set(name, value.join('='));
+		}
+		const text = await response.text();
+		return { status: response.status, body: text ? JSON.parse(text) : null };
+	}
+
+	enterCode(code = CODE) {
+		this.cookies.set(SETUP_COOKIE, code);
+		return this;
+	}
+
+	async register(passkey: TestPasskey) {
+		const options = await this.request('/passkey/generate-register-options');
+		if (options.status !== 200) return options;
+		return this.request('/passkey/verify-registration', {
+			name: 'テスト',
+			createSession: true,
+			response: passkey.register(options.body.challenge)
+		});
+	}
+
+	async login(passkey: TestPasskey, options?: { userVerified: boolean }) {
+		const { body } = await this.request('/passkey/generate-authenticate-options');
+		return this.request('/passkey/verify-authentication', {
+			response: passkey.authenticate(body.challenge, options)
+		});
+	}
+
+	async isLoggedIn() {
+		return (await this.request('/get-session')).body !== null;
+	}
+}
+
+const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').first<number>('n');
+const countPasskeys = () => db.prepare('SELECT COUNT(*) AS n FROM passkey').first<number>('n');
+
+describe('登録', () => {
+	it('正しい登録コードがあれば、Passkey を登録してログインできる', async () => {
+		const passkey = new TestPasskey(ORIGIN);
+		expect((await new Browser().enterCode().register(passkey)).status).toBe(200);
+		expect(await db.prepare('SELECT email FROM users').first('email')).toBe('owner@example.com');
+
+		// 登録が終わって設定を消したあとも、ログインできる
+		const later = new Browser(CLOSED);
+		expect((await later.login(passkey)).status).toBe(200);
+		expect((await later.request('/get-session')).body.user.email).toBe('owner@example.com');
+	});
+
+	it.each([
+		['登録コードがない', new Browser()],
+		['登録コードが違う', new Browser().enterCode('wrong-setup-code-000')],
+		['設定がない', new Browser(CLOSED).enterCode('')],
+		['設定が短すぎる', new Browser({ code: 'short', email: OPEN.email }).enterCode('short')]
+	])('%sときは登録できない', async (_, browser) => {
+		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(403);
+		expect(await countUsers()).toBe(0);
+	});
+
+	it('すべての Passkey を失っても、登録し直せば同じ利用者になる', async () => {
+		await new Browser().enterCode().register(new TestPasskey(ORIGIN));
+		expect((await new Browser().enterCode().register(new TestPasskey(ORIGIN))).status).toBe(200);
+		expect(await countUsers()).toBe(1);
+		expect(await db.prepare('SELECT COUNT(DISTINCT userId) AS n FROM passkey').first('n')).toBe(1);
+	});
+
+	it('パスワードでは登録できない', async () => {
+		const { status } = await new Browser().request('/sign-up/email', {
+			email: 'someone@example.com',
+			password: 'password-1234',
+			name: 'someone'
+		});
+		expect(status).toBe(400);
+		expect(await countUsers()).toBe(0);
+	});
+});
+
+describe('ログイン', () => {
+	it('本人確認をしていない Passkey を拒否する', async () => {
+		const passkey = new TestPasskey(ORIGIN);
+		await new Browser().enterCode().register(passkey);
+		expect((await new Browser().login(passkey, { userVerified: false })).status).toBe(400);
+	});
+
+	it('登録していない Passkey を拒否する', async () => {
+		expect((await new Browser().login(new TestPasskey(ORIGIN))).status).toBe(401);
+	});
+});
+
+describe('Passkey の削除', () => {
+	it('最後の 1 つは削除できない', async () => {
+		const browser = new Browser().enterCode();
+		const first = await browser.register(new TestPasskey(ORIGIN));
+		const blocked = await browser.request('/passkey/delete-passkey', { id: first.body.id });
+		expect(blocked).toMatchObject({ status: 400, body: { code: 'LAST_PASSKEY' } });
+
+		await browser.register(new TestPasskey(ORIGIN));
+		const allowed = await browser.request('/passkey/delete-passkey', { id: first.body.id });
+		expect(allowed.status).toBe(200);
+	});
+
+	it('ほかの利用者の Passkey は削除できず、その人もログアウトされない', async () => {
+		const owner = new Browser().enterCode();
+		const passkey = await owner.register(new TestPasskey(ORIGIN));
+		const other = new Browser({ code: CODE, email: 'other@example.com' }).enterCode();
+		await other.register(new TestPasskey(ORIGIN));
+		await other.register(new TestPasskey(ORIGIN));
+
+		const denied = await other.request('/passkey/delete-passkey', { id: passkey.body.id });
+		expect(denied.status).toBe(401);
+		expect(await countPasskeys()).toBe(3);
+		expect(await owner.isLoggedIn()).toBe(true);
+	});
+});
+
+describe('端末をなくしたとき', () => {
+	/** なくした端末と手元の端末で、同じ利用者としてログインした状態を作る */
+	async function setUp() {
+		const lost = new Browser().enterCode();
+		const lostPasskey = await lost.register(new TestPasskey(ORIGIN));
+		const mine = new Browser().enterCode();
+		await mine.register(new TestPasskey(ORIGIN));
+		const other = new Browser({ code: CODE, email: 'other@example.com' }).enterCode();
+		await other.register(new TestPasskey(ORIGIN));
+		expect(await lost.isLoggedIn()).toBe(true);
+		return { lost, lostPasskeyId: lostPasskey.body.id as string, mine, other };
+	}
+
+	it('Passkey を削除すると、ほかの端末だけがログアウトされる', async () => {
+		const { lost, lostPasskeyId, mine, other } = await setUp();
+		const deleted = await mine.request('/passkey/delete-passkey', { id: lostPasskeyId });
+		expect(deleted.status).toBe(200);
+		expect(await lost.isLoggedIn()).toBe(false);
+		expect(await mine.isLoggedIn()).toBe(true);
+		expect(await other.isLoggedIn()).toBe(true);
+	});
+
+	it('Passkey を残したまま、ほかの端末だけをログアウトできる', async () => {
+		const { lost, mine, other } = await setUp();
+		expect((await mine.request('/revoke-other-sessions', {})).status).toBe(200);
+		expect(await lost.isLoggedIn()).toBe(false);
+		expect(await mine.isLoggedIn()).toBe(true);
+		expect(await other.isLoggedIn()).toBe(true);
+		expect(await countPasskeys()).toBe(3);
+	});
+
+	it('ログインから 1 日以上たつと、ログインし直すまで Passkey を追加、削除できない', async () => {
+		const passkey = new TestPasskey(ORIGIN);
+		await new Browser().enterCode().register(passkey);
+		const browser = new Browser(CLOSED);
+		await browser.login(passkey);
+		const second = await browser.register(new TestPasskey(ORIGIN));
+		expect(second.status).toBe(200);
+
+		const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+		await db.prepare('UPDATE session SET createdAt = ?').bind(yesterday).run();
+		const stale = { status: 403, body: { code: 'SESSION_NOT_FRESH' } };
+		expect(await browser.register(new TestPasskey(ORIGIN))).toMatchObject(stale);
+		expect(await browser.request('/passkey/delete-passkey', { id: second.body.id })).toMatchObject(
+			stale
+		);
+		expect(await browser.isLoggedIn()).toBe(true);
+		expect(await countPasskeys()).toBe(2);
+
+		await browser.login(passkey);
+		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(200);
+	});
+});
+
+describe('isValidSetupCode', () => {
+	it('完全に一致するときだけ認める', async () => {
+		expect(await isValidSetupCode(OPEN, CODE)).toBe(true);
+		expect(await isValidSetupCode(OPEN, CODE.slice(0, -1))).toBe(false);
+		expect(await isValidSetupCode(OPEN, null)).toBe(false);
+	});
+});

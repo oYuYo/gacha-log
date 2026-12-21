@@ -1,0 +1,7 @@
+# 対応していない Node.js の版では、インストールを止める
+engineStrict: true
+
+# インストール時のスクリプト実行は許可しない。どちらもスクリプトなしで動く
+allowBuilds:
+  esbuild: false
+  workerd: false
