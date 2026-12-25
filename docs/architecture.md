@@ -2,7 +2,7 @@
 
 ガチャ記録サイトの内部設計をまとめます。稼働環境とデプロイは [system-configuration.md](system-configuration.md)、使用技術の選定は [tech-stack.md](tech-stack.md) を参照してください。
 
-状態: ローカルで実装済み、未公開（2026-12-20 時点）
+状態: 公開済み（2026-12-25 時点）
 
 ## 目的と範囲
 
@@ -53,6 +53,7 @@ src/
 │   └ testing/             テスト用の D1 と仮想 Passkey
 └ routes/                  画面
 migrations/                D1 のテーブル定義（SQL）
+scripts/                   自動デプロイで実行するスクリプト
 tools/                     管理用ツール（Go）
 ```
 
