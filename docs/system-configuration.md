@@ -110,7 +110,7 @@ pnpm exec cf d1 migrations apply <DATABASE_ID>   # 適用する
 | Build command | `pnpm ci:build` |
 | Deploy command | `pnpm ci:deploy` |
 | ほかのブランチのビルド | 無効。プレビュー URL ではログインできないため |
-| API トークン | 自動で作られるトークンに、D1 の編集権限を追加する。未適用のマイグレーションを調べるために使う |
+| API トークン | 自動で作られるものをそのまま使う。最初から付いている D1 の編集権限は、未適用のマイグレーションを調べるために使うので外さない |
 
 - 管理画面で変えた Worker の設定は、次のデプロイで上書きされます。残したい変更は `cloudflare.config.ts` に書いてください。シークレットは上書きされません。
 - Workers Builds が使えないときは、PC で `pnpm ci:build && pnpm ci:deploy` を実行します。
