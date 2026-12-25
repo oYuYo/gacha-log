@@ -1,11 +1,16 @@
 import { redirect } from '@sveltejs/kit';
-import type { Handle } from '@sveltejs/kit/hooks';
+import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
 import { building } from '$app/env';
-import { getAuth } from '#lib/server/context.js';
+import { getAuth, prepareAuth } from '#lib/server/context.js';
 
 /** ログインしていない人が見られる画面。ここにないものは、すべてログインを求める */
 const PUBLIC_PATHS = new Set(['/login', '/setup']);
+
+/** Worker の起動時に 1 回だけ動く */
+export const init: ServerInit = async () => {
+	if (!building) await prepareAuth();
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.user = null;

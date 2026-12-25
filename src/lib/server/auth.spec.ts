@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createAuth } from './auth.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAuth, shareAuth, type AuthConfig } from './auth.js';
 import { isValidSetupCode, SETUP_COOKIE } from './setup-code.js';
 import { TestPasskey } from './testing/authenticator.js';
 import { createTestDb } from './testing/d1.js';
@@ -15,6 +15,9 @@ let dispose: () => Promise<void>;
 beforeEach(async () => ({ db, dispose } = await createTestDb()));
 afterEach(() => dispose());
 
+const createTestAuth = (config: Partial<AuthConfig> = {}) =>
+	createAuth({ db, baseURL: ORIGIN, secret: 'test-secret-'.repeat(4), setup: CLOSED, ...config });
+
 /** Cookie を覚えておくブラウザの代わり */
 class Browser {
 	cookies = new Map<string, string>();
@@ -22,12 +25,7 @@ class Browser {
 	constructor(private setup = OPEN) {}
 
 	async request(path: string, body?: unknown) {
-		const auth = createAuth({
-			db,
-			baseURL: ORIGIN,
-			secret: 'test-secret-'.repeat(4),
-			setup: this.setup
-		});
+		const auth = createTestAuth({ setup: this.setup });
 		const response = await auth.handler(
 			new Request(`${ORIGIN}/api/auth${path}`, {
 				method: body ? 'POST' : 'GET',
@@ -206,6 +204,58 @@ describe('端末をなくしたとき', () => {
 
 		await browser.login(passkey);
 		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(200);
+	});
+});
+
+describe('Better Auth の準備', () => {
+	const headers = new Headers();
+
+	it('起動時の Worker で許されない処理（D1 の読み書き、通信、乱数の生成）をしない', async () => {
+		const refuse = () => {
+			throw new Error('起動時には使えない');
+		};
+		const blocked = { prepare: refuse, batch: refuse, exec: refuse, dump: refuse };
+		vi.stubGlobal('fetch', refuse);
+		vi.stubGlobal('crypto', {
+			subtle: crypto.subtle,
+			getRandomValues: refuse,
+			randomUUID: refuse
+		});
+		try {
+			const auth = createTestAuth({ db: blocked as unknown as D1Database });
+			await expect(auth.$context).resolves.toBeDefined();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('起動時に準備したものを、リクエストでも使う', async () => {
+		const create = vi.fn(() => createTestAuth());
+		const { getAuth, prepareAuth } = shareAuth(create);
+		await prepareAuth();
+		expect(await getAuth().api.getSession({ headers })).toBeNull();
+		expect(create).toHaveBeenCalledOnce();
+	});
+
+	it('起動時の準備に失敗しても、リクエストで作り直して動く。理由は記録に残す', async () => {
+		const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+		const create = vi
+			.fn(() => createTestAuth())
+			.mockImplementationOnce(() => createTestAuth({ db: {} as D1Database }));
+		const { getAuth, prepareAuth } = shareAuth(create);
+		await prepareAuth();
+		expect(await getAuth().api.getSession({ headers })).toBeNull();
+		expect(await getAuth().api.getSession({ headers })).toBeNull();
+		expect(create).toHaveBeenCalledTimes(2);
+		expect(warn).toHaveBeenCalledOnce();
+		warn.mockRestore();
+	});
+
+	it('D1 に必要な列がなければ、最初に使うときに知らせる。確認を省く設定では知らせない', async () => {
+		await db.exec('ALTER TABLE passkey DROP COLUMN aaguid');
+		await expect(createTestAuth().api.getSession({ headers })).rejects.toThrow('passkey.aaguid');
+		const unchecked = createTestAuth({ validateSchema: false });
+		expect(await unchecked.api.getSession({ headers })).toBeNull();
 	});
 });
 
