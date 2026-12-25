@@ -2,7 +2,7 @@
 
 稼働環境、設定、デプロイ、運用をまとめます。アプリの内部設計は [architecture.md](architecture.md) を参照してください。
 
-状態: ローカルで実装済み（2026-12-20 時点）。Cloudflare 上のリソースはまだ作成していません。
+状態: 公開済み（2026-12-25 時点）
 
 ## 構成図
 
@@ -10,16 +10,18 @@
 flowchart TB
   U[利用者のブラウザ<br>スマホ / PC]
   subgraph CF[Cloudflare]
+    B[Workers Builds<br>テスト / ビルド]
     subgraph WK[Worker: gacha-log]
       S[静的ファイル<br>CSS / JS]
       K[SvelteKit + Better Auth]
     end
     D[(D1: gacha-log-d1)]
   end
-  P[開発 PC] -->|cf deploy| WK
+  P[開発 PC] -->|git push| G[GitHub<br>oYuYo/gacha-log]
+  G -->|main の更新| B
+  B -->|デプロイ| WK
   P -->|マイグレーション| D
   D -->|バックアップ| P
-  P -->|git push| G[GitHub<br>oYuYo/gacha-log]
   U -->|HTTPS| WK
   K --> D
 ```
@@ -29,6 +31,7 @@ flowchart TB
 | Cloudflare Workers | SvelteKit アプリの実行（ログインを含む）と静的ファイルの配信。URL は `*.workers.dev` |
 | Cloudflare D1 | 記録とログイン情報の保存 |
 | GitHub | ソースコードの管理 |
+| Workers Builds | `main` が更新されるたびに、テスト、ビルド、デプロイを行う |
 
 ## 環境
 
@@ -80,19 +83,37 @@ D1 の ID は `cloudflare.config.ts` で使い分けます。`pnpm dev` では�
 
 ## 2 回目以降の更新手順
 
-```sh
-pnpm test
-pnpm check
-pnpm exec cf d1 migrations list <DATABASE_ID>    # 本番に未適用のものを表示する。毎回確認する
-pnpm exec cf d1 migrations apply <DATABASE_ID>   # 未適用のものがあるときだけ
-pnpm exec cf deploy
-```
+`main` に変更が入ると、Workers Builds が型の検査、テスト、ビルドを行い、**すべて通れば自動で本番にデプロイします**。途中で失敗したときは、サイトは前の版のまま動きます。
 
-**`list` での確認は省かないでください。** 本番では、必要なテーブルと列がそろっているかをアプリが確認しません（理由は [主な設計判断](architecture.md#主な設計判断) を参照）。適用を忘れると、画面は開けても、足りない列を使う操作だけが失敗します。
+結果は、GitHub のコミットに付く印か、Cloudflare の管理画面にある Worker の Deployments → View build history で確認できます。
+
+### マイグレーションを追加したとき
+
+本番の D1 は自動では変更しません。**`main` に入れる前に**、PC から適用します。
+
+```sh
+pnpm exec cf d1 migrations list <DATABASE_ID>    # 本番に未適用のものを表示する
+pnpm exec cf d1 migrations apply <DATABASE_ID>   # 適用する
+```
 
 `cf d1 migrations` は、**`--local` を付けないと本番が対象になります**。先に `--local` を付けて手元で確認してください。
 
-最初は手動でデプロイします。GitHub への push で自動デプロイする Workers Builds は、必要になったら導入します。
+適用を忘れて `main` に入れると、デプロイは中止されます。適用してから、管理画面の Retry build でやり直してください。必要なテーブルと列がそろっているかを本番のアプリは確認しないため（理由は [主な設計判断](architecture.md#主な設計判断) を参照）、デプロイの前に確かめています。
+
+### 自動デプロイの設定
+
+次の設定は、Cloudflare の管理画面（Worker の Settings → Builds）に保存されています。
+
+| 項目 | 値 |
+|---|---|
+| リポジトリとブランチ | `oYuYo/gacha-log` の `main` |
+| Build command | `pnpm ci:build` |
+| Deploy command | `pnpm ci:deploy` |
+| ほかのブランチのビルド | 無効。プレビュー URL ではログインできないため |
+| API トークン | 自動で作られるものをそのまま使う。最初から付いている D1 の編集権限は、未適用のマイグレーションを調べるために使うので外さない |
+
+- 管理画面で変えた Worker の設定は、次のデプロイで上書きされます。残したい変更は `cloudflare.config.ts` に書いてください。シークレットは上書きされません。
+- Workers Builds が使えないときは、PC で `pnpm ci:build && pnpm ci:deploy` を実行します。
 
 ## 利用者のメールアドレスが変わったとき
 
@@ -101,7 +122,7 @@ pnpm exec cf deploy
 ## バックアップと復旧
 
 - **D1 の Time Travel**: 無料プランでは過去 7 日以内の任意の時点（分単位）に戻せます。常に有効で、設定は不要です。
-- **誤ったデプロイ**: 一つ前のコミットを再デプロイします。
+- **誤ったデプロイ**: 変更を取り消すコミットを `main` に入れると、自動でデプロイされます。急ぐときは、先に管理画面の Deployments で前の版に戻します。
 - **7 日より前のデータ**: 次の管理用ツールで保存したファイルから復元します。
 
 ### 管理用ツールでのバックアップ
@@ -124,9 +145,10 @@ Go で作る管理用ツールの `backup` コマンドで、D1 の内容を PC 
 |---|---|---|
 | Workers | 1 日 10 万リクエスト、CPU 時間は 1 回 10 ミリ秒 | リクエスト数は十分。CPU 時間はログイン処理が上限に近いため、公開後に実測する |
 | D1 | 読み取り 1 日 500 万行、書き込み 1 日 10 万行、1 データベース 500MB、1 リクエスト 50 クエリ | 十分 |
+| Workers Builds | ビルド 1 か月 3,000 分 | 十分。1 回は数分 |
 | 独自ドメイン | 無料枠なし | 使わない |
 
-無料枠は 2026-12-19 時点の公式情報です。
+無料枠は、Workers Builds が 2026-12-25、ほかは 2026-12-19 時点の公式情報です。
 
 ## 参考
 
@@ -139,3 +161,4 @@ Go で作る管理用ツールの `backup` コマンドで、D1 の内容を PC 
 - [D1: 制限](https://developers.cloudflare.com/d1/platform/limits/)
 - [Workers: 料金](https://developers.cloudflare.com/workers/platform/pricing/)
 - [Workers: 制限](https://developers.cloudflare.com/workers/platform/limits/)
+- [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/)

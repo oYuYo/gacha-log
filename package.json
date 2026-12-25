@@ -17,7 +17,9 @@
 		"lint": "prettier --check .",
 		"format": "prettier --write .",
 		"test": "vitest --run",
-		"db:local": "cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local"
+		"db:local": "cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local",
+		"ci:build": "pnpm check && pnpm test && cf build",
+		"ci:deploy": "node scripts/deploy.js"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-cloudflare": "^10.0.0",
