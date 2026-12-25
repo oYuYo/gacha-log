@@ -83,11 +83,14 @@ D1 の ID は `cloudflare.config.ts` で使い分けます。`pnpm dev` では�
 ```sh
 pnpm test
 pnpm check
-pnpm exec cf d1 migrations apply <DATABASE_ID>   # テーブルを変更したときだけ
+pnpm exec cf d1 migrations list <DATABASE_ID>    # 本番に未適用のものを表示する。毎回確認する
+pnpm exec cf d1 migrations apply <DATABASE_ID>   # 未適用のものがあるときだけ
 pnpm exec cf deploy
 ```
 
-`cf d1 migrations apply` は、**`--local` を付けないと本番に適用されます**。先に `--local` を付けて手元で確認してください。
+**`list` での確認は省かないでください。** 本番では、必要なテーブルと列がそろっているかをアプリが確認しません（理由は [主な設計判断](architecture.md#主な設計判断) を参照）。適用を忘れると、画面は開けても、足りない列を使う操作だけが失敗します。
+
+`cf d1 migrations` は、**`--local` を付けないと本番が対象になります**。先に `--local` を付けて手元で確認してください。
 
 最初は手動でデプロイします。GitHub への push で自動デプロイする Workers Builds は、必要になったら導入します。
 

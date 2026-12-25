@@ -9,6 +9,8 @@ export interface AuthConfig {
 	baseURL: string;
 	secret: string;
 	setup: SetupConfig;
+	/** 最初に使うとき、必要なテーブルと列が D1 にそろっているかを確認する */
+	validateSchema?: boolean;
 }
 
 /**
@@ -17,7 +19,7 @@ export interface AuthConfig {
  */
 const FRESH_LOGIN_PATHS = ['/passkey/generate-register-options', '/passkey/delete-passkey'];
 
-export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
+export function createAuth({ db, baseURL, secret, setup, validateSchema = true }: AuthConfig) {
 	const { hostname, origin } = new URL(baseURL);
 	const email = setup.email.trim().toLowerCase();
 
@@ -28,7 +30,7 @@ export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
 		telemetry: { enabled: false },
 		user: { modelName: 'users' },
 		advanced: {
-			database: { generateId: 'uuid' },
+			database: { generateId: 'uuid', validateSchema },
 			ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] }
 		},
 		hooks: {
@@ -108,3 +110,33 @@ export function createAuth({ db, baseURL, secret, setup }: AuthConfig) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+/**
+ * 作った Better Auth を使い回す。
+ * prepareAuth は Worker の起動時に呼び、最初のリクエストの CPU 時間を減らす。
+ * 起動時は D1 の読み書きや乱数の生成が許されない。失敗したら捨てて、次に使うときに作り直す。
+ */
+export function shareAuth(create: () => Auth) {
+	let auth: Auth | undefined;
+	let startupError: unknown;
+
+	function getAuth() {
+		if (startupError) {
+			// 起動時のログは本番の記録に残らないため、リクエストの中で書き出す
+			console.warn('Better Auth を起動時に準備できなかったため、作り直します', startupError);
+			startupError = undefined;
+		}
+		return (auth ??= create());
+	}
+
+	async function prepareAuth() {
+		try {
+			await getAuth().$context;
+		} catch (error) {
+			auth = undefined;
+			startupError = error;
+		}
+	}
+
+	return { getAuth, prepareAuth };
+}
