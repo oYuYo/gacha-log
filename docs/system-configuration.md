@@ -21,7 +21,6 @@ flowchart TB
   G -->|main の更新| B
   B -->|デプロイ| WK
   P -->|マイグレーション| D
-  D -->|バックアップ| P
   U -->|HTTPS| WK
   K --> D
 ```
@@ -123,19 +122,6 @@ pnpm exec cf d1 migrations apply <DATABASE_ID>   # 適用する
 
 - **D1 の Time Travel**: 無料プランでは過去 7 日以内の任意の時点（分単位）に戻せます。常に有効で、設定は不要です。
 - **誤ったデプロイ**: 変更を取り消すコミットを `main` に入れると、自動でデプロイされます。急ぐときは、先に管理画面の Deployments で前の版に戻します。
-- **7 日より前のデータ**: 次の管理用ツールで保存したファイルから復元します。
-
-### 管理用ツールでのバックアップ
-
-Go で作る管理用ツールの `backup` コマンドで、D1 の内容を PC に `.sql` ファイルとして保存します。サイトの公開後に作ります。
-
-1. Cloudflare の API に書き出しを依頼する
-2. 完了するまで状況を問い合わせる
-3. 発行された URL からファイルをダウンロードする
-
-- **API トークン**: D1 の編集権限が必要です（書き出しだけでも、読み取り権限では実行できません）。PC の環境変数で渡し、Git には含めません。
-- **保存先**: リポジトリの外にします。ファイルにはメールアドレスやログイン情報が含まれるため、他の人に渡さないでください。
-- **実行のタイミング**: 書き出し中はサイトから D1 を使えないため、使っていない時間に実行します。
 
 ## 費用と無料枠
 
@@ -157,7 +143,6 @@ Go で作る管理用ツールの `backup` コマンドで、D1 の内容を PC 
 - [Better Auth: SvelteKit](https://www.better-auth.com/docs/integrations/svelte-kit)
 - [D1: マイグレーション](https://developers.cloudflare.com/d1/reference/migrations/)
 - [D1: Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
-- [D1: インポートとエクスポート](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
 - [D1: 制限](https://developers.cloudflare.com/d1/platform/limits/)
 - [Workers: 料金](https://developers.cloudflare.com/workers/platform/pricing/)
 - [Workers: 制限](https://developers.cloudflare.com/workers/platform/limits/)

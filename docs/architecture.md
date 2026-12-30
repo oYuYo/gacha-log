@@ -23,7 +23,6 @@
 flowchart LR
   B[ブラウザ] --> W[Cloudflare Workers<br>SvelteKit + Better Auth]
   W --> D[(D1<br>SQLite)]
-  G[管理用ツール<br>Go、PC で実行] -->|Cloudflare API| D
 ```
 
 画面の表示、ログイン、データの保存は、1 つの SvelteKit アプリが担当します。独立した API サーバーは設けません。
@@ -31,8 +30,6 @@ flowchart LR
 - **表示**: サーバー側の `load` が D1 から読み取り、HTML を組み立てて返す
 - **保存**: フォーム送信をサーバー側の form actions が受け取り、検証してから D1 に書き込む
 - **ログイン**: Better Auth が `/api/auth/*` で Passkey の登録と照合を行う
-
-管理用ツールはサイトとは別のプログラムで、D1 のバックアップに使います。サイトの動作には関わりません。
 
 ## アプリの構成
 
@@ -54,7 +51,6 @@ src/
 └ routes/                  画面
 migrations/                D1 のテーブル定義（SQL）
 scripts/                   自動デプロイで実行するスクリプト
-tools/                     管理用ツール（Go）
 ```
 
 守るルールは 3 つです。
