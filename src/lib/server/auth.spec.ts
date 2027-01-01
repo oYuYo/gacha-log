@@ -162,6 +162,49 @@ describe('ログインを始める回数', () => {
 	});
 });
 
+describe('期限切れの一時データ', () => {
+	async function setUp(expired: number) {
+		const passkey = new TestPasskey(ORIGIN);
+		await new Browser().enterCode().register(passkey);
+		const add = (id: string, minutes: number) => {
+			const date = new Date(Date.now() + minutes * 60_000).toISOString();
+			return db
+				.prepare('INSERT INTO verification VALUES (?, ?, ?, ?, ?, ?)')
+				.bind(id, id, '{}', date, date, date);
+		};
+		await db.batch([
+			add('valid', 1),
+			...Array.from({ length: expired }, (_, i) => add(`expired-${i}`, -1))
+		]);
+		return passkey;
+	}
+
+	it('ログインに成功したとき、50 行まで消す。期限内のものは残す', async () => {
+		const passkey = await setUp(60);
+		expect((await new Browser().login(new TestPasskey(ORIGIN))).status).toBe(401);
+		expect(await countVerifications()).toBe(61);
+
+		expect((await new Browser().login(passkey)).status).toBe(200);
+		expect(await countVerifications()).toBe(11);
+		expect((await new Browser().login(passkey)).status).toBe(200);
+		expect(await db.prepare('SELECT id FROM verification').raw()).toEqual([['valid']]);
+	});
+
+	it('消すのに失敗しても、ログインできる。理由は記録に残す', async () => {
+		const passkey = await setUp(1);
+		await db.exec(
+			"CREATE TRIGGER refuse BEFORE DELETE ON verification WHEN OLD.id LIKE 'expired-%' BEGIN SELECT RAISE(ABORT, '消せない'); END"
+		);
+		const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+		const browser = new Browser();
+		expect((await browser.login(passkey)).status).toBe(200);
+		expect(await browser.isLoggedIn()).toBe(true);
+		expect(await countVerifications()).toBe(2);
+		expect(warn).toHaveBeenCalledOnce();
+		warn.mockRestore();
+	});
+});
+
 describe('Passkey の削除', () => {
 	it('最後の 1 つは削除できない', async () => {
 		const browser = new Browser().enterCode();
