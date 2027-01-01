@@ -30,6 +30,10 @@ export function createAuth({ db, baseURL, secret, setup, validateSchema = true }
 		telemetry: { enabled: false },
 		// このサイトの画面では使わない API
 		disabledPaths: ['/passkey/update-passkey', '/update-user', '/list-sessions'],
+		rateLimit: {
+			enabled: true,
+			customRules: { '/passkey/generate-authenticate-options': { window: 60, max: 10 } }
+		},
 		user: { modelName: 'users' },
 		advanced: {
 			database: { generateId: 'uuid', validateSchema },
