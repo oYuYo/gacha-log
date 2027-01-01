@@ -25,6 +25,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (session) event.locals.user = { id: session.user.id, email: session.user.email };
 		if (!session && !PUBLIC_PATHS.has(pathname)) redirect(303, '/login');
 		if (session && pathname === '/login') redirect(303, '/');
+		// ログアウトのあとに「戻る」を押しても、前の画面が出ないようにする
+		event.setHeaders({ 'cache-control': 'private, no-store' });
 	}
 
 	return svelteKitHandler({ event, resolve, auth, building });

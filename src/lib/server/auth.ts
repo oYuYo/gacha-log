@@ -28,6 +28,8 @@ export function createAuth({ db, baseURL, secret, setup, validateSchema = true }
 		baseURL,
 		secret,
 		telemetry: { enabled: false },
+		// このサイトの画面では使わない API
+		disabledPaths: ['/passkey/update-passkey', '/update-user', '/list-sessions'],
 		user: { modelName: 'users' },
 		advanced: {
 			database: { generateId: 'uuid', validateSchema },
