@@ -42,7 +42,8 @@ class Browser {
 			this.cookies.set(name, value.join('='));
 		}
 		const text = await response.text();
-		return { status: response.status, body: text ? JSON.parse(text) : null };
+		const isJson = response.headers.get('content-type')?.includes('application/json');
+		return { status: response.status, body: text && isJson ? JSON.parse(text) : null };
 	}
 
 	enterCode(code = CODE) {
@@ -204,6 +205,19 @@ describe('端末をなくしたとき', () => {
 
 		await browser.login(passkey);
 		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(200);
+	});
+});
+
+describe('画面で使わない API', () => {
+	it('ログインしていても使えない', async () => {
+		const browser = new Browser().enterCode();
+		const passkey = await browser.register(new TestPasskey(ORIGIN));
+		expect(await browser.isLoggedIn()).toBe(true);
+
+		const rename = { id: passkey.body.id, name: '別の名前' };
+		expect((await browser.request('/passkey/update-passkey', rename)).status).toBe(404);
+		expect((await browser.request('/update-user', { name: '別の名前' })).status).toBe(404);
+		expect((await browser.request('/list-sessions')).status).toBe(404);
 	});
 });
 
