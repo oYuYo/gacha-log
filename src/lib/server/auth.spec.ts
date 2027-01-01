@@ -18,9 +18,12 @@ afterEach(() => dispose());
 const createTestAuth = (config: Partial<AuthConfig> = {}) =>
 	createAuth({ db, baseURL: ORIGIN, secret: 'test-secret-'.repeat(4), setup: CLOSED, ...config });
 
-/** Cookie を覚えておくブラウザの代わり */
+let browserCount = 0;
+
+/** Cookie を覚えておくブラウザの代わり。回数の制限が混ざらないよう、IP アドレスを 1 つずつ変える */
 class Browser {
 	cookies = new Map<string, string>();
+	ip = `192.0.2.${++browserCount}`;
 
 	constructor(private setup = OPEN) {}
 
@@ -32,6 +35,7 @@ class Browser {
 				headers: {
 					origin: ORIGIN,
 					'content-type': 'application/json',
+					'cf-connecting-ip': this.ip,
 					cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ')
 				},
 				body: body ? JSON.stringify(body) : undefined
@@ -75,6 +79,8 @@ class Browser {
 
 const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').first<number>('n');
 const countPasskeys = () => db.prepare('SELECT COUNT(*) AS n FROM passkey').first<number>('n');
+const countVerifications = () =>
+	db.prepare('SELECT COUNT(*) AS n FROM verification').first<number>('n');
 
 describe('登録', () => {
 	it('正しい登録コードがあれば、Passkey を登録してログインできる', async () => {
@@ -125,6 +131,77 @@ describe('ログイン', () => {
 
 	it('登録していない Passkey を拒否する', async () => {
 		expect((await new Browser().login(new TestPasskey(ORIGIN))).status).toBe(401);
+	});
+});
+
+describe('ログインを始める回数', () => {
+	const START = '/passkey/generate-authenticate-options';
+
+	afterEach(() => vi.useRealTimers());
+
+	it('同じ IP アドレスからは 1 分に 10 回まで。1 分たつと、また始められる', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const browser = new Browser();
+		for (let i = 0; i < 10; i++) expect((await browser.request(START)).status).toBe(200);
+		expect((await browser.request(START)).status).toBe(429);
+		expect(await countVerifications()).toBe(10);
+		expect((await new Browser().request(START)).status).toBe(200);
+
+		vi.setSystemTime(Date.now() + 60_000);
+		expect((await browser.request(START)).status).toBe(200);
+	});
+
+	it('制限に当たっても、ログイン中の操作は続けられる', async () => {
+		const browser = new Browser().enterCode();
+		await browser.register(new TestPasskey(ORIGIN));
+		for (let i = 0; i < 11; i++) await browser.request(START);
+		expect((await browser.request(START)).status).toBe(429);
+		expect(await browser.isLoggedIn()).toBe(true);
+		expect((await browser.register(new TestPasskey(ORIGIN))).status).toBe(200);
+		expect((await browser.request('/sign-out', {})).status).toBe(200);
+	});
+});
+
+describe('期限切れの一時データ', () => {
+	async function setUp(expired: number) {
+		const passkey = new TestPasskey(ORIGIN);
+		await new Browser().enterCode().register(passkey);
+		const add = (id: string, minutes: number) => {
+			const date = new Date(Date.now() + minutes * 60_000).toISOString();
+			return db
+				.prepare('INSERT INTO verification VALUES (?, ?, ?, ?, ?, ?)')
+				.bind(id, id, '{}', date, date, date);
+		};
+		await db.batch([
+			add('valid', 1),
+			...Array.from({ length: expired }, (_, i) => add(`expired-${i}`, -1))
+		]);
+		return passkey;
+	}
+
+	it('ログインに成功したとき、50 行まで消す。期限内のものは残す', async () => {
+		const passkey = await setUp(60);
+		expect((await new Browser().login(new TestPasskey(ORIGIN))).status).toBe(401);
+		expect(await countVerifications()).toBe(61);
+
+		expect((await new Browser().login(passkey)).status).toBe(200);
+		expect(await countVerifications()).toBe(11);
+		expect((await new Browser().login(passkey)).status).toBe(200);
+		expect(await db.prepare('SELECT id FROM verification').raw()).toEqual([['valid']]);
+	});
+
+	it('消すのに失敗しても、ログインできる。理由は記録に残す', async () => {
+		const passkey = await setUp(1);
+		await db.exec(
+			"CREATE TRIGGER refuse BEFORE DELETE ON verification WHEN OLD.id LIKE 'expired-%' BEGIN SELECT RAISE(ABORT, '消せない'); END"
+		);
+		const warn = vi.spyOn(console, 'warn').mockReturnValue(undefined);
+		const browser = new Browser();
+		expect((await browser.login(passkey)).status).toBe(200);
+		expect(await browser.isLoggedIn()).toBe(true);
+		expect(await countVerifications()).toBe(2);
+		expect(warn).toHaveBeenCalledOnce();
+		warn.mockRestore();
 	});
 });
 

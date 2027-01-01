@@ -1,6 +1,6 @@
 /** ログイン方法を知っているのは、このファイルとログイン関連の画面だけにする。 */
 import { passkey } from '@better-auth/passkey';
-import { betterAuth } from 'better-auth';
+import { betterAuth, type AuthContext } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api';
 import { isValidSetupCode, SETUP_COOKIE, type SetupConfig } from './setup-code.js';
 
@@ -19,6 +19,28 @@ export interface AuthConfig {
  */
 const FRESH_LOGIN_PATHS = ['/passkey/generate-register-options', '/passkey/delete-passkey'];
 
+/** D1 は削除も書き込みに数えるため、1 回に消す行数を限る */
+const EXPIRED_VERIFICATION_LIMIT = 50;
+
+async function deleteExpiredVerifications(adapter: AuthContext['adapter']) {
+	try {
+		const expired = await adapter.findMany<{ id: string }>({
+			model: 'verification',
+			where: [{ field: 'expiresAt', operator: 'lt', value: new Date() }],
+			limit: EXPIRED_VERIFICATION_LIMIT,
+			select: ['id']
+		});
+		if (expired.length === 0) return;
+		await adapter.deleteMany({
+			model: 'verification',
+			where: [{ field: 'id', operator: 'in', value: expired.map(({ id }) => id) }]
+		});
+	} catch (error) {
+		// 掃除に失敗しても、ログインは成功させる
+		console.warn('期限切れの一時データを消せませんでした', error);
+	}
+}
+
 export function createAuth({ db, baseURL, secret, setup, validateSchema = true }: AuthConfig) {
 	const { hostname, origin } = new URL(baseURL);
 	const email = setup.email.trim().toLowerCase();
@@ -30,6 +52,10 @@ export function createAuth({ db, baseURL, secret, setup, validateSchema = true }
 		telemetry: { enabled: false },
 		// このサイトの画面では使わない API
 		disabledPaths: ['/passkey/update-passkey', '/update-user', '/list-sessions'],
+		rateLimit: {
+			enabled: true,
+			customRules: { '/passkey/generate-authenticate-options': { window: 60, max: 10 } }
+		},
 		user: { modelName: 'users' },
 		advanced: {
 			database: { generateId: 'uuid', validateSchema },
@@ -59,9 +85,14 @@ export function createAuth({ db, baseURL, secret, setup, validateSchema = true }
 					});
 				}
 			}),
-			// Passkey を削除しても、その端末のログイン状態は残る。ほかの端末をすべてログアウトさせる
 			after: createAuthMiddleware(async (ctx) => {
-				if (ctx.path !== '/passkey/delete-passkey' || isAPIError(ctx.context.returned)) return;
+				if (isAPIError(ctx.context.returned)) return;
+				if (ctx.path === '/passkey/verify-authentication') {
+					await deleteExpiredVerifications(ctx.context.adapter);
+					return;
+				}
+				if (ctx.path !== '/passkey/delete-passkey') return;
+				// Passkey を削除しても、その端末のログイン状態は残る。ほかの端末をすべてログアウトさせる
 				const session = await getSessionFromCtx(ctx);
 				if (!session) return;
 				await ctx.context.adapter.deleteMany({

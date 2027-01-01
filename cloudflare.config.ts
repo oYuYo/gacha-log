@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => ({
 		compatibilityDate: '2026-12-17',
 		compatibilityFlags: ['nodejs_compat'],
 		observability: { enabled: true },
+		// 版ごとの URL は使わない。Passkey が結び付かず、ログインできない
+		previewUrls: false,
 		env: {
 			DB: bindings.d1(mode === 'production' ? PRODUCTION_DB : LOCAL_DB),
 			BETTER_AUTH_URL: bindings.secret(),

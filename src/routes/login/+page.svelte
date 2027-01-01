@@ -9,7 +9,10 @@
 		message = '';
 		const { error } = await authClient.signIn.passkey();
 		if (error) {
-			message = 'ログインできませんでした。登録済みのPasskeyを選んで、もう一度お試しください。';
+			message =
+				error.status === 429
+					? 'ログインの回数が制限を超えました。1分ほど待ってから、もう一度お試しください。'
+					: 'ログインできませんでした。登録済みのPasskeyを選んで、もう一度お試しください。';
 			busy = false;
 			return;
 		}
